@@ -9,7 +9,7 @@
     "main_file": "BossBounties.lua",
     "priority": 0,
     "badge_colour": "AD5353",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "dependencies": [
         "Steamodded (>=1.0.0~BETA-1620a)"
     ]

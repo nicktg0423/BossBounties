@@ -1322,10 +1322,14 @@ local function open_booster(center_key, size)
     card:start_materialize()
 end
 
+local function pack_open()
+    return G.booster_pack or (G.pack_cards and not G.pack_cards.REMOVED)
+end
+
 local function shop_is_idle()
     return G.STATE == G.STATES.SHOP and G.STATE_COMPLETE
         and G.shop and not G.shop.alignment.offset.py
-        and not G.booster_pack and not G.pack_cards
+        and not pack_open()
         and BB.shop_ready and BB.saved
         and not G.SETTINGS.paused
         and not G.CONTROLLER.locked
@@ -1342,7 +1346,7 @@ end
 local function ready_before_shop()
     return G.STATE == G.STATES.SHOP and not G.STATE_COMPLETE
         and not G.shop
-        and not G.booster_pack and not G.pack_cards
+        and not pack_open()
         and not G.SETTINGS.paused
         and not G.CONTROLLER.locked
         and not G.CONTROLLER.is_cursor_down
@@ -1542,7 +1546,7 @@ end
 ----------------------------------------------------------------------
 local ref_update_shop = Game.update_shop
 function Game:update_shop(dt)
-    if BB.deferred_shop and BB.saved and not BB.open and not G.booster_pack and not G.pack_cards then
+    if BB.deferred_shop and BB.saved and not BB.open and not pack_open() then
         BB.deferred_shop = false
         G.STATE_COMPLETE = false
     end
@@ -1807,7 +1811,7 @@ end
 local function in_idle_shop()
     return cfg.enabled and cfg.test_mode and G.STAGE == G.STAGES.RUN and G.STATE == G.STATES.SHOP
         and not G.SETTINGS.paused and not BB.open and BB.shop_ready and G.shop
-        and not G.booster_pack and not G.pack_cards
+        and not pack_open()
 end
 
 SMODS.Keybind {
