@@ -48,6 +48,7 @@ Each boss always pays the same bounty, so the boss you face is also the reward y
 - **The Arm's levels** skip any hand the next boss debuffs.
 - **Disabled bosses still pay.** If Chicot or Luchador disabled the boss, The Mouth levels the last hand you played, The Tooth pays double what it took ($0 if nothing), and The Pillar still pays for the cards you played.
 - **Mr. Bones saving you on a boss still pays its bounty.** Losing to a boss pays nothing.
+- **You need a mouse** for the choosing screens and for highlighting a Joker.
 - **Rerolling the boss is fine.** You always get the bounty of the boss you actually beat.
 
 **Run Info has a Bounties tab** showing every bounty you've taken this run and how many times.
@@ -70,12 +71,6 @@ Mods/
 ### Config
 
 - **Enable Boss Bounties** (on by default).
-- **Test mode** (off by default). In a shop, Left Ctrl + G gives you the chosen boss's bounty, and Left Ctrl + H makes that boss the next Boss Blind. Pick the boss in the config screen.
-
-## Compatibility
-
-- **Don't run it alongside BossRewards.** Both open a pack at Cash Out. Boss Bounties writes a warning to the log if both are on.
-- Choosing screens and highlighting a Joker need a mouse.
 
 ## Credits
 

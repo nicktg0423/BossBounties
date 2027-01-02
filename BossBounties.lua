@@ -1,42 +1,25 @@
---- Boss Bounties, by NickTG. v1.0.0.
---- Every Boss Blind pays one fixed bounty. Beat The Manacle, get +1 hand size;
---- beat The Wall, every later blind needs 10% fewer chips. After the boss, Cash Out
---- opens a small pack holding that boss's bounty card: take it and it applies.
----
---- 22 bounties apply as soon as you take them. The Hook, The Flint, The Serpent and
---- Cerulean Bell open a choosing screen; Amber Acorn and Crimson Heart act on a
---- highlighted Joker. Each card shows its boss's own animated chip, drawn from the
---- game's files at runtime.
----
---- Line numbers in the comments point into the game code as it runs (the lovely dump,
---- "dump/") and Steamodded 1.0.0~BETA-1620a ("smods/"). The pack pipeline comes from
---- the earlier BossRewards mod; comments marked "v1" explain why it works the way it does.
-
-local THIS_MOD = SMODS.current_mod          -- must be captured at load time
+local THIS_MOD = SMODS.current_mod
 local cfg      = THIS_MOD.config
 
 if cfg.enabled   == nil then cfg.enabled   = true  end
-if cfg.test_mode == nil then cfg.test_mode = false end
 local CONFIG_VERSION = 1
 if cfg.cfg_version ~= CONFIG_VERSION then cfg.cfg_version = CONFIG_VERSION end
 
-local BOSS_RED = HEX('AD5353')   -- G.C.BLIND_SIZE (Nick's pick, 16 Oct)
+local BOSS_RED = HEX('AD5353')
 local RED_DARK = HEX('7A3A3A')
 
 local BB = {
-    order = {},      -- bounty center keys, in the plan's table order
-    by_blind = {},   -- 'bl_manacle' -> 'c_ntgbb_manacle'
-    blind_of = {},   -- 'c_ntgbb_manacle' -> 'bl_manacle'
-    label = {},      -- center key -> 'The Manacle'
-    -- Session state, deliberately not saved (v1): Game:start_run resets it.
+    order = {},
+    by_blind = {},
+    blind_of = {},
+    label = {},
     saved = true, shop_ready = false, shop_loading = false,
     open = nil, deferred_shop = false,
 }
 
-THIS_MOD.BB = BB   -- read by the rig tests
+THIS_MOD.BB = BB
 local function log(msg) sendInfoMessage(msg, 'BossBounties') end
 
---- The run's saved state, created lazily so older saves pick it up.
 local function run_state()
     local g = G.GAME
     g.ntgbb = g.ntgbb or {}
@@ -48,19 +31,12 @@ local function run_state()
     st.wall = st.wall or 0
     st.interest_bonus = st.interest_bonus or 0
     st.count = st.count or {}
-    st.taken = st.taken or {}   -- bounty center key -> times taken (Run Info's Bounties tab)
+    st.taken = st.taken or {}
     return st
 end
 
-----------------------------------------------------------------------
--- Art: placeholder faces, one per boss in that boss's colour (tools/make_faces.py).
-----------------------------------------------------------------------
 SMODS.Atlas { key = 'bounties', path = 'bounties.png', px = 71, py = 95 }
 
-----------------------------------------------------------------------
--- The card type. Its key is NOT prefixed (smods/src/game_object.lua:1089), so it
--- must differ from BossRewards v1's 'BossReward' (verify_A, 2c).
-----------------------------------------------------------------------
 SMODS.ConsumableType {
     key = 'BossBounty',
     primary_colour = BOSS_RED,
@@ -73,7 +49,6 @@ SMODS.ConsumableType {
     },
 }
 
---- The bounty queue entry for the card being used, handed over by BB.take.
 local function juice(card, sound)
     G.E_MANAGER:add_event(Event({ trigger = 'after', delay = 0.4, func = function()
         play_sound(sound or 'tarot1')
@@ -82,12 +57,6 @@ local function juice(card, sound)
     end }))
 end
 
---- The boss's own chip, drawn on its card at runtime from the game's BlindChips
---- animation atlas (dump/game.lua:1038: 34x34 cells, 21 frames; P_BLINDS pos), so
---- the mod ships none of the game's art. One shared sprite per boss, drawn the way
---- the game draws a seal over a card (draw_major = the card, so it tilts and dissolves
---- with it; dump/card.lua:4938). CHIP_Y is the socket's top edge in 1x pixels, from
---- tools/make_faces.py; the chip is centred across the card.
 local CHIP_Y = { hook = 17, club = 17, goad = 17, head = 17, window = 17, manacle = 17, psychic = 17, pillar = 17, house = 17, wall = 17, wheel = 17, arm = 17, fish = 17, water = 17, mouth = 17, needle = 17, flint = 17, mark = 17, tooth = 17, eye = 17, plant = 17, serpent = 17, ox = 17, acorn = 17, bell = 28, heart = 28, leaf = 17, vessel = 28 }
 BB.chips = {}
 
@@ -96,8 +65,6 @@ local function chip_sprite(blind)
     local b = G.P_BLINDS and G.P_BLINDS[blind]
     if not (atlas and b and b.pos) then return nil end
     local s = BB.chips[blind]
-    --- A removed sprite (Game:delete_run clears the stage's nodes, dump/game.lua:1179)
-    --- leaves G.ANIMATIONS and would freeze on one frame, so it is rebuilt.
     if s and s.atlas == atlas and not s.REMOVED then return s end
     s = AnimatedSprite(0, 0, 1, 1, atlas, b.pos)
     s.states.hover.can = false
@@ -114,12 +81,8 @@ function BB.draw_chip(card, blind, key)
     if not s then return end
     local vt = center.VT
     local k = vt.scale or 1
-    --- prep_draw (dump/functions/misc_functions.lua:894) adds the offset before scaling,
-    --- so it is given in drawn units: the card's width and height times its scale.
     local mx = k * vt.w * (71 - 34) / 2 / 71
     local my = k * vt.h * (CHIP_Y[key] or 17) / 95
-    --- ...and before the rotation, so it is turned with the card or the chip slides
-    --- off its socket while the card tilts or juices.
     local r = vt.r or 0
     if r ~= 0 then
         local c, sn = math.cos(r), math.sin(r)
@@ -129,8 +92,6 @@ function BB.draw_chip(card, blind, key)
     s:draw_shader('dissolve', nil, nil, nil, center, 0, 0, mx, my)
 end
 
---- Every bounty: never spawns on its own, always usable, and calls BB.take first so
---- its queue entry is gone before the pack closes (v1).
 local function bounty(def)
     local key = 'c_ntgbb_' .. def.key
     SMODS.Consumable {
@@ -138,7 +99,7 @@ local function bounty(def)
         set = 'BossBounty',
         atlas = 'bounties',
         pos = def.pos,
-        name = 'Bounty: ' .. def.boss,   -- what RunLogger writes
+        name = 'Bounty: ' .. def.boss,
         loc_txt = { name = def.boss .. ' Bounty', text = def.text },
         config = {},
         cost = 0,
@@ -161,27 +122,17 @@ local function bounty(def)
     BB.label[key] = def.boss
 end
 
-----------------------------------------------------------------------
--- Helpers for the deck-wide bounties.
-----------------------------------------------------------------------
---- A card's printed suit, never stretched by Smeared Joker or Wild Cards; Stone
---- Cards have none (Nick, 16 Oct: skip them).
 local function printed_suit(c)
     if SMODS.has_no_suit(c) then return nil end
     return c.base and c.base.suit
 end
 
---- Jack, Queen or King by RANK. is_face() is true for every card under Pareidolia
---- (dump/card.lua:1177-1185), so it is not used (verify_B, Mark and Plant).
 local function face_by_rank(c)
     if SMODS.has_no_rank(c) then return false end
     local r = c.base and SMODS.Ranks[c.base.value]
     return r and r.face and true or false
 end
 
---- Adds a permanent bonus to every matching card in the deck. Hiker's field for
---- chips (dump/card.lua:3482-3483), perma_mult for Mult; both score and survive
---- saves, enhancement changes and copies (verify_B).
 local function buff_cards(match, field, amount, colour)
     local n = 0
     for _, c in ipairs(G.playing_cards or {}) do
@@ -210,23 +161,17 @@ local function suit_bounty(def)
     }
 end
 
-----------------------------------------------------------------------
--- THE BOUNTIES, in the plan's table order; the six picker bounties come after Violet Vessel.
-----------------------------------------------------------------------
 suit_bounty { key = 'club',   blind = 'bl_club',   boss = 'The Club',   pos = { x = 1, y = 0 }, suit = 'Clubs',    single = 'Club',    colour = 'clubs' }
 suit_bounty { key = 'goad',   blind = 'bl_goad',   boss = 'The Goad',   pos = { x = 2, y = 0 }, suit = 'Spades',   single = 'Spade',   colour = 'spades' }
 suit_bounty { key = 'head',   blind = 'bl_head',   boss = 'The Head',   pos = { x = 3, y = 0 }, suit = 'Hearts',   single = 'Heart',   colour = 'hearts' }
 suit_bounty { key = 'window', blind = 'bl_window', boss = 'The Window', pos = { x = 4, y = 0 }, suit = 'Diamonds', single = 'Diamond', colour = 'diamonds' }
 
---- Paint Brush's line (dump/card.lua:2284-2285); immediate under smods.
 bounty {
     key = 'manacle', blind = 'bl_manacle', boss = 'The Manacle', pos = { x = 5, y = 0 },
     text = { '{C:attention}+1{} hand size' },
     use = function(self, card) juice(card); G.hand:change_size(1); delay(0.6) end,
 }
 
---- Overstock (dump/card.lua:2229-2232 -> common_events.lua:1329). Before the shop is
---- built only joker_max changes, and the shop builds with it (verify_A).
 bounty {
     key = 'psychic', blind = 'bl_psychic', boss = 'The Psychic', pos = { x = 6, y = 0 },
     text = { '{C:attention}+1{} card slot', 'available in the shop' },
@@ -237,7 +182,6 @@ bounty {
     end,
 }
 
---- The cards are flagged while The Pillar is the blind (calculate, below).
 bounty {
     key = 'pillar', blind = 'bl_pillar', boss = 'The Pillar', pos = { x = 0, y = 1 },
     text = {
@@ -266,8 +210,6 @@ bounty {
     use = function(self, card) juice(card); queue_sub('standard') end,
 }
 
---- ante_scaling feeds both the blind-select number (dump/functions/UI_definitions.lua:1697)
---- and the blind itself (dump/blind.lua:132), and is saved. Repeats multiply.
 bounty {
     key = 'wall', blind = 'bl_wall', boss = 'The Wall', pos = { x = 2, y = 1 },
     text = { 'Every future blind needs', '{C:attention}10%{} fewer chips', '{C:inactive}(Repeats multiply){}' },
@@ -295,7 +237,6 @@ bounty {
     end,
 }
 
---- Stored now, switched on by the next blind actually played (calculate, below).
 bounty {
     key = 'arm', blind = 'bl_arm', boss = 'The Arm', pos = { x = 4, y = 1 },
     text = {
@@ -318,8 +259,6 @@ bounty {
     use = function(self, card) juice(card); queue_sub('arcana') end,
 }
 
---- Wasteful (dump/card.lua:2287-2289). Cash Out already set this round's discards,
---- hence the ease (verify_A).
 bounty {
     key = 'water', blind = 'bl_water', boss = 'The Water', pos = { x = 6, y = 1 },
     text = { '{C:red}+1{} discard, permanently' },
@@ -331,8 +270,6 @@ bounty {
     end,
 }
 
---- The hand type was captured when The Mouth died (the blind is wiped at Cash Out,
---- dump/blind.lua:362-366, verify_B).
 bounty {
     key = 'mouth', blind = 'bl_mouth', boss = 'The Mouth', pos = { x = 0, y = 2 },
     text = { 'The hand type you played', 'gains {C:attention}+2{} levels' },
@@ -346,7 +283,6 @@ bounty {
     end,
 }
 
---- Grabber (dump/card.lua:2280-2283).
 bounty {
     key = 'needle', blind = 'bl_needle', boss = 'The Needle', pos = { x = 1, y = 2 },
     text = { '{C:blue}+1{} hand, permanently' },
@@ -369,8 +305,6 @@ bounty {
     end,
 }
 
---- The count was kept while The Tooth was the blind (calculate) and captured when
---- it died. It pays back double what was actually taken.
 bounty {
     key = 'tooth', blind = 'bl_tooth', boss = 'The Tooth', pos = { x = 4, y = 2 },
     text = { 'Get back {C:money}double{} what', 'The Tooth took from you' },
@@ -387,7 +321,6 @@ bounty {
     end,
 }
 
---- Black Hole's own sequence (dump/card.lua:1479-1502), hidden hands included.
 bounty {
     key = 'eye', blind = 'bl_eye', boss = 'The Eye', pos = { x = 5, y = 2 },
     text = { '{C:attention}+1{} level to', 'every poker hand' },
@@ -419,9 +352,6 @@ bounty {
     end,
 }
 
---- Interest pays min(floor($/5), cap/5) (dump/functions/state_events.lua:1075-1086), cap
---- 25 by default. The bonus is kept separately because Seed Money and Money Tree SET
---- the cap (dump/card.lua:2275-2279); the apply_to_run wrap below adds it back.
 bounty {
     key = 'ox', blind = 'bl_ox', boss = 'The Ox', pos = { x = 1, y = 3 },
     text = { '{C:money}+$5{} maximum interest', 'per round', '{C:inactive}(Interest cap +$25){}' },
@@ -435,7 +365,6 @@ bounty {
     end,
 }
 
---- Antimatter (dump/card.lua:2294-2299).
 bounty {
     key = 'leaf', blind = 'bl_final_leaf', boss = 'Verdant Leaf', pos = { x = 5, y = 3 },
     text = { '{C:dark_edition}+1{} Joker slot' },
@@ -449,8 +378,6 @@ bounty {
     end,
 }
 
---- A real The Soul, Negative, marked so its Legendary comes out Negative and it can
---- be used with a full Joker row. The mark never survives a copy (copy_card wrap).
 bounty {
     key = 'vessel', blind = 'bl_final_vessel', boss = 'Violet Vessel', pos = { x = 6, y = 3 },
     text = {
@@ -470,20 +397,6 @@ bounty {
     end,
 }
 
-----------------------------------------------------------------------
--- DROP 2: THE PICKER BOUNTIES. The Hook, The Flint, The Serpent, Cerulean Bell
--- open a choosing screen; Amber Acorn and Crimson Heart use a highlighted Joker.
---
--- THE SCREENS are v1's (BossRewards.lua:488-1099, shipped on Ep 020), unchanged in how
--- they work. Use on a picker bounty does not use the card: it opens an overlay (like
--- View Deck) while the bounty pack waits underneath. Confirm closes the screen and
--- then uses the card for real on that choice, so everything after Confirm is the
--- normal path of a card used from a pack (queue, pack close, saves: Drop 1's). Back
--- closes it with nothing spent; Skip on the pack still forfeits the bounty.
--- While it is open the game is paused, and nothing is saved, so a quit resumes from
--- the Cash Out save with the same bounty. Esc does nothing (no_esc). Mouse only, as v1
--- (a gamepad can only highlight the hand, dump/cardarea.lua:136).
-----------------------------------------------------------------------
 local LIGHT = HEX('F4C2C2')
 local PICKERS = {}
 
@@ -531,7 +444,6 @@ end
 local function row_can_highlight(self, card) return BB.picker ~= nil end
 local function row_unhighlight_all(self) end
 
---- v1: a click on an unselected copy. max 1 moves the selection; past max is refused.
 local function row_add(self, card, silent)
     local P = BB.picker
     local orig = card.ntgbb_orig
@@ -557,8 +469,6 @@ local function row_add(self, card, silent)
     if not silent then play_sound('cardSlide1') end
 end
 
---- v1: only a click without force changes the selection (a card leaving a row comes
---- with force, dump/cardarea.lua:102), so a page turn keeps it.
 local function row_remove(self, card, force)
     for i = #self.highlighted, 1, -1 do
         if self.highlighted[i] == card then table.remove(self.highlighted, i); break end
@@ -572,8 +482,6 @@ local function row_remove(self, card, force)
     end
 end
 
---- v1: View Deck's rows (smods/src/overrides.lua:909-963), four suits a page, copies
---- of your cards at 0.7 scale; nothing in the deck moves until Confirm.
 local function picker_rows()
     local P = BB.picker
     local by_suit, suit_order = {}, {}
@@ -642,12 +550,8 @@ local function picker_body()
     return { n = G.UIT.ROOT, config = { align = 'cm', colour = G.C.CLEAR }, nodes = nodes }
 end
 
---- Run Info's poker hand row colour (dump/functions/UI_definitions.lua:3219); chosen turns boss red.
 local function idle_colour() return darken(G.C.JOKER_GREY, 0.1) end
 
---- The Flint's list: the hands Run Info shows (decision 6), in Run Info's order
---- (smods/src/overrides.lua:1622-1627). Each row: level, name, chips X Mult now, and
---- after doubling.
 local function visible_hands()
     local out = {}
     for _, h in ipairs(G.handlist or {}) do
@@ -722,10 +626,6 @@ G.FUNCS.ntgbb_pick_hand = function(e)
     picker_status()
 end
 
---- The Serpent's screen: one row per rolled card, each row that card's own rank and
---- suit drawn with every enhancement (G.P_CENTER_POOLS.Enhanced, 8 in vanilla), one
---- pick per row (decision 8: you see each card before choosing). v1's seal row
---- pattern (v1:834-863) with the enhancement set instead of a seal.
 local function enh_add(self, card, silent)
     local P = BB.picker
     if not (P and card.ntgbb_enh and card.ntgbb_row) then return end
@@ -821,8 +721,6 @@ local function picker_definition()
         { n = G.UIT.R, config = { align = 'cm', padding = 0.15 }, nodes = {
             { n = G.UIT.T, config = { ref_table = P, ref_value = 'status', scale = 0.4, colour = LIGHT, shadow = true } },
         } },
-        --- v1: built WITH its button, cleared by the func while the choice is not valid
-        --- (an element only becomes clickable if built with a button, dump/engine/ui.lua:391).
         picker_button('Confirm', 0.5, 0.75, G.C.UI.BACKGROUND_INACTIVE, 'ntgbb_picker_confirm', 'ntgbb_picker_can_confirm'),
         picker_button(localize('b_back'), 0.45, 0.6, G.C.ORANGE, 'ntgbb_picker_back', nil),
     } }
@@ -849,16 +747,12 @@ local function picker_definition()
     })
 end
 
---- The queued entry of the bounty pack now open (still queue[1] until it is taken).
 local function open_entry()
     local st = G.GAME and G.GAME.ntgbb
     local e = st and st.queue and st.queue[1]
     if e and BB.open and not BB.open.kind and e.boss == BB.open.blind then return e end
 end
 
---- The Serpent's three cards are rolled once, when the boss dies (or when a test
---- grant queues it), and saved in the queue entry, so Back and a quit never re-roll
---- them (verify_B, Serpent c). Random rank and suit from the deck pool.
 local function roll_serpent()
     local t = {}
     for i = 1, 3 do
@@ -878,8 +772,6 @@ function BB.open_picker(card, spec)
             for _, fk in ipairs(e.data.fronts) do
                 if G.P_CARDS[fk] then BB.picker.fronts[#BB.picker.fronts + 1] = fk end
             end
-            --- A saved card that no longer exists (a removed rank or suit mod) would leave
-            --- a screen that can never confirm: roll again and keep the new roll.
             if #BB.picker.fronts == 0 then
                 e.data.fronts = roll_serpent()
                 for _, fk in ipairs(e.data.fronts) do BB.picker.fronts[#BB.picker.fronts + 1] = fk end
@@ -888,8 +780,6 @@ function BB.open_picker(card, spec)
     end
     picker_status()
     G.SETTINGS.paused = true
-    --- As View Deck does (smods/src/overrides.lua:908); closing clears it
-    --- (dump/functions/button_callbacks.lua:1385).
     G.VIEWING_DECK = true
     G.FUNCS.overlay_menu { definition = picker_definition(), config = { no_esc = true } }
     log('Picker opened: ' .. spec.title)
@@ -924,8 +814,6 @@ G.FUNCS.ntgbb_picker_back = function(e)
     log('Picker: Back')
 end
 
---- Confirm: read the choice (deck picks off the ORIGINAL cards), close the screen
---- (which unpauses), then use the bounty exactly as its Use button would have.
 G.FUNCS.ntgbb_picker_confirm = function(e)
     local P = BB.picker
     if not picker_valid(P) then return end
@@ -952,7 +840,6 @@ G.FUNCS.ntgbb_picker_confirm = function(e)
     G.FUNCS.use_card({ config = { ref_table = card } })
 end
 
---- The choice Confirm handed to this card's use(). Cleared on read (v1).
 local function take_pick(card)
     local p = BB.picked
     BB.picked = nil
@@ -979,8 +866,6 @@ local function describe_cards(cards)
     return table.concat(names, ', ')
 end
 
---- v1 (wrap_use_card, v1:1374-1390): Use on a picker bounty in the pack opens its
---- screen. Wrapped at the first run start, after every mod has loaded.
 function BB.wrap_use_card()
     if BB.use_card_wrapped then return end
     BB.use_card_wrapped = true
@@ -989,7 +874,6 @@ function BB.wrap_use_card()
         local card = e and e.config and e.config.ref_table
         local spec = card and card.config and card.config.center and PICKERS[card.config.center.key]
         if spec and G.pack_cards and card.area == G.pack_cards and not (BB.picked and BB.picked.card == card) then
-            --- The Use button is one-press; hand it back for after Back.
             e.disable_button = nil
             BB.open_picker(card, spec)
             return
@@ -1012,9 +896,6 @@ local function picker_bounty(def)
     bounty(def)
 end
 
---- v1 #13 (The Hanged Man's rule through SMODS.destroy_cards, which marks Glass as
---- shattered before the Jokers hear about it, smods/src/utils.lua:2772), on up to 2
---- cards from the whole deck.
 picker_bounty {
     key = 'hook', blind = 'bl_hook', boss = 'The Hook', pos = { x = 0, y = 0 },
     text = {
@@ -1034,7 +915,6 @@ picker_bounty {
             play_sound('tarot1')
             card:juice_up(0.3, 0.5)
             SMODS.destroy_cards(picks, nil, true)
-            --- v1: a card something protects goes back to the deck, never left in play.
             for _, c in ipairs(picks) do
                 if not c.getting_sliced and c.area == G.play then draw_card(G.play, G.deck, 50, 'up', nil, c) end
             end
@@ -1044,14 +924,6 @@ picker_bounty {
     end,
 }
 
---- Doubles the hand's CURRENT chips and Mult, levels included: the Flint's own halving
---- in reverse (dump/blind.lua:552). SMODS.upgrade_poker_hands with a function shows it in
---- the HUD like a Planet and tells the Jokers (smods/src/utils.lua:3636-3730). Nothing
---- recomputes a hand from its base later, so it lasts (verify_B, Flint b).
---- v0.3.1 (Nick, 19 Oct): the level number doubles too (level_up = the current level,
---- utils.lua:3710-3712, which only adds to .level; the doubling func ignores it). The
---- level is a label here: a doubled level 10 holds twice level 5's values, not a natural
---- level 10's. Only The Arm reads the number (dump/blind.lua:593, level > 1).
 picker_bounty {
     key = 'flint', blind = 'bl_flint', boss = 'The Flint', pos = { x = 2, y = 2 },
     text = {
@@ -1072,8 +944,6 @@ picker_bounty {
     end,
 }
 
---- create_playing_card into the play area, Jokers told (Hologram), then into the deck,
---- the way Marble Joker adds a card (dump/card.lua:3006-3016; verify_B, Serpent a).
 picker_bounty {
     key = 'serpent', blind = 'bl_serpent', boss = 'The Serpent', pos = { x = 0, y = 3 },
     text = {
@@ -1087,7 +957,6 @@ picker_bounty {
         local pick = take_pick(card)
         if not (pick and pick.fronts and pick.fronts[1]) then log('The Serpent bounty: nothing picked'); return end
         local new_cards = {}
-        --- Created in an event, after the bounty card's juice, as Cerulean Bell and Marble do.
         G.E_MANAGER:add_event(Event({ trigger = 'after', delay = 0.4, func = function()
             play_sound('tarot1')
             card:juice_up(0.3, 0.5)
@@ -1112,8 +981,6 @@ picker_bounty {
     end,
 }
 
---- v1 #14: Cryptid (dump/card.lua:1527-1545) with three copies, picked from the whole
---- deck. copy_card keeps enhancement, seal and edition (verify_B, Bell a).
 picker_bounty {
     key = 'bell', blind = 'bl_final_bell', boss = 'Cerulean Bell', pos = { x = 3, y = 3 },
     text = {
@@ -1155,17 +1022,11 @@ picker_bounty {
     end,
 }
 
---- Amber Acorn and Crimson Heart act on the Joker you highlight while the pack is
---- open (v1 #8 and #10). Clicking a pack card never unhighlights it; Use greys out
---- while nothing valid is highlighted (dump/functions/button_callbacks.lua:2117).
 local function highlighted_joker()
     local j = G.jokers and G.jokers.highlighted and G.jokers.highlighted[1]
     if j and j.area == G.jokers and not j.removed and not j.getting_sliced then return j end
 end
 
---- v1 #10: Ankh's copy lines without destroying anything. The copy is never Negative
---- (copy_card's strip_edition also gives the slot back, common_events.lua:2522), so it
---- needs room like any new Joker. It keeps the original's stickers and current values.
 bounty {
     key = 'acorn', blind = 'bl_final_acorn', boss = 'Amber Acorn', pos = { x = 2, y = 3 },
     text = {
@@ -1196,9 +1057,6 @@ bounty {
     end,
 }
 
---- v1 #8: Ectoplasm's edition line without its hand size cost. smods' set_edition
---- takes the old edition's slot back first (overrides.lua:2066), so it replaces any
---- edition cleanly. An already-Negative Joker greys Use out.
 bounty {
     key = 'heart', blind = 'bl_final_heart', boss = 'Crimson Heart', pos = { x = 4, y = 3 },
     text = {
@@ -1231,15 +1089,9 @@ bounty {
     end,
 }
 
---- BB.order in the plan's table order (Hook first), which the atlas follows row by row,
---- for the Run Info tab and the Test mode list.
 BB.pos = BB.pos or {}
 table.sort(BB.order, function(a, b) return (BB.pos[a] or 99) < (BB.pos[b] or 99) end)
 
-----------------------------------------------------------------------
--- THE BOUNTY PACK. One card, the boss's own. Never in a shop (in_pool false,
--- honoured by the running get_pack, smods/src/overrides.lua:2444).
-----------------------------------------------------------------------
 local function boss_colour(blind_key)
     local b = blind_key and G.P_BLINDS[blind_key]
     return (b and b.boss_colour) or BOSS_RED
@@ -1283,7 +1135,7 @@ SMODS.Booster {
     end,
 }
 
-function BB.enqueue(blind_key, data, test)
+function BB.enqueue(blind_key, data)
     local center = BB.by_blind[blind_key]
     if not center then
         log('Beaten ' .. tostring(blind_key) .. ': no bounty for this boss, nothing queued')
@@ -1295,15 +1147,12 @@ function BB.enqueue(blind_key, data, test)
         log('The Serpent rolled: ' .. table.concat(data.fronts, ', '))
     end
     local st = run_state()
-    st.queue[#st.queue + 1] = { boss = blind_key, data = data, test = test or nil }
+    st.queue[#st.queue + 1] = { boss = blind_key, data = data }
     st.count[blind_key] = (st.count[blind_key] or 0) + 1
     BB.saved = false
-    log('Bounty queued' .. (test and ' (test)' or '') .. ': ' .. BB.label[center] .. ' (#' .. st.count[blind_key] .. ' this run)')
+    log('Bounty queued: ' .. BB.label[center] .. ' (#' .. st.count[blind_key] .. ' this run)')
 end
 
-----------------------------------------------------------------------
--- Opening (v1). Exactly the Charm Tag's steps, with nosave = true on use_card.
-----------------------------------------------------------------------
 local function open_booster(center_key, size)
     local card = Card(G.play.T.x + G.play.T.w / 2 - G.CARD_W * 1.27 / 2,
         G.play.T.y + G.play.T.h / 2 - G.CARD_H * 1.27 / 2, G.CARD_W * 1.27, G.CARD_H * 1.27,
@@ -1311,8 +1160,6 @@ local function open_booster(center_key, size)
     card.cost = 0
     card.from_tag = true
     if size then card.ability.extra = size end
-    -- v1: refuse presses and releases while the shop slides away, so a click that
-    -- started before the pack opened can never fire a shop button under it.
     G.CONTROLLER.locks.ntgbb_open = true
     G.E_MANAGER:add_event(Event({
         trigger = 'after', delay = 0.6, blocking = false, blockable = false, no_delete = true,
@@ -1353,8 +1200,6 @@ local function ready_before_shop()
         and not (G.GAME.STOP_USE and G.GAME.STOP_USE > 0)
 end
 
---- The House's and The Fish's packs: the game's own Mega packs, opened the way a
---- Tag opens one. Size left alone, so booster modifiers apply as on a bought pack.
 local SUBPACKS = { standard = 'p_standard_mega_1', arcana = 'p_arcana_mega_1' }
 
 function BB.open_next()
@@ -1389,8 +1234,6 @@ function BB.try_open()
     if BB.pending() and shop_is_idle() then BB.open_next() end
 end
 
---- Called by the bounty's use(). Returns the queue entry, so use() can read the data
---- captured when the boss died.
 function BB.take(center_key)
     if not (BB.open and not BB.open.kind and not BB.open.resolved) then return nil end
     BB.open.resolved = true
@@ -1418,10 +1261,6 @@ G.FUNCS.end_consumeable = function(e, delayfac)
     return ref_end_consumeable(e, delayfac)
 end
 
-----------------------------------------------------------------------
--- The Cash Out button when a bounty is waiting: boss red, "+ Bounty" (v1's copy of
--- add_round_eval_row's 'bottom' branch, dump/functions/common_events.lua:1296-1325).
-----------------------------------------------------------------------
 local ref_add_round_eval_row = add_round_eval_row
 function add_round_eval_row(config)
     if not (config and config.name == 'bottom' and BB.pending()) then
@@ -1458,10 +1297,6 @@ function add_round_eval_row(config)
     }))
 end
 
-----------------------------------------------------------------------
--- Calculate. Steamodded calls a mod's calculate once per context with main_eval set
--- (smods/src/utils.lua:2022-2024); per-card repeats carry individual or repetition.
-----------------------------------------------------------------------
 local function blind_key()
     local b = G.GAME and G.GAME.blind
     return b and b.config and b.config.blind and b.config.blind.key
@@ -1470,36 +1305,29 @@ end
 THIS_MOD.calculate = function(self, context)
     if not cfg.enabled then return end
     if context.starting_shop then
-        BB.shop_ready = true   -- a fresh shop is built and filled (dump/game.lua:3352)
+        BB.shop_ready = true
         return
     end
     if not context.main_eval or context.individual or context.repetition then return end
     local st = run_state()
 
     if context.setting_blind then
-        --- A new blind is being played (not called on a skip, dump/functions/button_callbacks.lua:2817).
         st.arm_active, st.arm_pending = st.arm_pending, 0
         st.tooth_taken = 0
         for _, c in ipairs(G.playing_cards or {}) do c.ability.ntgbb_pillar = nil end
         if st.arm_active > 0 then log('The Arm bounty active: +' .. st.arm_active .. ' level per hand this blind') end
 
     elseif context.before then
-        --- Fires only for hands the blind does not debuff (dump/functions/state_events.lua:633):
-        --- a dead hand earns no level (Nick, 16 Oct). Scoring reads the hand's values
-        --- after this context (state_events.lua:662), so the new level scores now.
         if st.arm_active > 0 and context.scoring_name and G.GAME.hands[context.scoring_name] then
             level_up_hand(nil, context.scoring_name, nil, st.arm_active)
         end
 
     elseif context.after then
-        --- Flagged even when Chicot or Luchador disabled it: the boss still pays (decision 7).
         if blind_key() == 'bl_pillar' then
             for _, c in ipairs(context.full_hand or {}) do c.ability.ntgbb_pillar = true end
         end
 
     elseif context.press_play then
-        --- The Tooth charges $1 per played card in an event (dump/blind.lua:532-541); this
-        --- event runs after it, with the same cards in play (verify_B).
         if blind_key() == 'bl_tooth' and not G.GAME.blind.disabled then
             G.E_MANAGER:add_event(Event({ func = function()
                 local s = run_state()
@@ -1519,10 +1347,6 @@ THIS_MOD.calculate = function(self, context)
                 data.tooth = st.tooth_taken
             end
             if context.game_over then
-                --- end_of_round also fires when the boss kills you (dump/functions/state_events.lua:96-107);
-                --- Mr. Bones can still save the run in this same pass, and the game only settles it
-                --- right after (SMODS.saved, :108, then G.STATE = GAME_OVER, :114-115). So decide in an
-                --- event that runs once that has happened: saved pays (decision 3), a real loss pays nothing.
                 G.E_MANAGER:add_event(Event({ func = function()
                     if G.STATE ~= G.STATES.GAME_OVER then
                         log('Beaten ' .. tostring(key) .. ' (saved from a loss)')
@@ -1541,9 +1365,6 @@ THIS_MOD.calculate = function(self, context)
     end
 end
 
-----------------------------------------------------------------------
--- Shop flow (v1, unchanged in substance).
-----------------------------------------------------------------------
 local ref_update_shop = Game.update_shop
 function Game:update_shop(dt)
     if BB.deferred_shop and BB.saved and not BB.open and not pack_open() then
@@ -1579,12 +1400,6 @@ function save_run(...)
     return ret
 end
 
-----------------------------------------------------------------------
--- Wraps for single bounties.
-----------------------------------------------------------------------
-
---- The Wall: round the target, or the shown number can be up to a chip easier than
---- the real check (the display rounds, the win check is exact; verify_A).
 local ref_set_blind = Blind.set_blind
 function Blind:set_blind(blind, reset, silent)
     local ret = ref_set_blind(self, blind, reset, silent)
@@ -1596,8 +1411,6 @@ function Blind:set_blind(blind, reset, silent)
     return ret
 end
 
---- Chicot / Luchador halve The Wall and third Violet Vessel (dump/blind.lua:418-430);
---- after a Wall bounty that can leave half a chip, so round again.
 local ref_disable = Blind.disable
 function Blind:disable(...)
     local ret = ref_disable(self, ...)
@@ -1609,8 +1422,6 @@ function Blind:disable(...)
     return ret
 end
 
---- The Ox: Seed Money and Money Tree set the cap in an event; this queues the bonus
---- after it. self is nil for a deck's starting voucher (better_calc.toml:1533).
 local ref_apply_to_run = Card.apply_to_run
 function Card:apply_to_run(center)
     local ret = ref_apply_to_run(self, center)
@@ -1627,8 +1438,6 @@ function Card:apply_to_run(center)
     return ret
 end
 
---- Violet Vessel: the mark never travels with a copy (Perkeo calls this global each
---- shop, dump/card.lua:2811-2818; copy_card deep-copies ability).
 local ref_copy_card = copy_card
 function copy_card(...)
     local c = ref_copy_card(...)
@@ -1641,8 +1450,6 @@ local function is_vessel_soul(card)
         and card.ability and card.ability.ntgbb_vessel
 end
 
---- The Soul is greyed with a full Joker row (dump/card.lua:1883-1888). The Vessel's
---- Soul repeats the generic guards (dump/card.lua:1849-1853) and skips the slot check.
 local ref_can_use = Card.can_use_consumeable
 function Card:can_use_consumeable(any_state, skip_check)
     if is_vessel_soul(self) then
@@ -1656,7 +1463,6 @@ function Card:can_use_consumeable(any_state, skip_check)
     return ref_can_use(self, any_state, skip_check)
 end
 
---- The Soul's own use (dump/card.lua:1737-1746), with the Legendary made Negative.
 local ref_use_consumeable = Card.use_consumeable
 function Card:use_consumeable(area, copier)
     if is_vessel_soul(self) and not self.debuff then
@@ -1680,16 +1486,6 @@ function Card:use_consumeable(area, copier)
     return ref_use_consumeable(self, area, copier)
 end
 
-----------------------------------------------------------------------
--- RUN INFO: a Bounties tab after Vouchers (Nick, 17 Oct). Every bounty taken this run
--- shows once, in the plan's table order, with how many times it was taken. Skipped
--- packs do not count. Built like the Vouchers tab (dump/functions/UI_definitions.lua:3621):
--- display cards in their own areas; hovering one shows its text.
---
--- The tab is added to the list while Run Info builds it (G.UIDEF.run_info calls
--- create_tabs, UI_definitions.lua:3305-3327), instead of replacing Run Info, so another
--- mod's own Run Info tab still shows.
-----------------------------------------------------------------------
 local function bounties_tab()
     local st = G.GAME and G.GAME.ntgbb
     local taken = (st and st.taken) or {}
@@ -1716,7 +1512,7 @@ local function bounties_tab()
             rows[#rows + 1] = row
         end
         local area = CardArea(G.ROOM.T.x + 0.2 * G.ROOM.T.w / 2, G.ROOM.T.h, G.CARD_W * k, G.CARD_H * k,
-            { card_limit = 1, type = 'title', highlight_limit = 0, card_w = G.CARD_W * k })   -- card_w centres a scaled card (dump/cardarea.lua:507)
+            { card_limit = 1, type = 'title', highlight_limit = 0, card_w = G.CARD_W * k })
         local card = Card(area.T.x + area.T.w / 2, area.T.y, G.CARD_W * k, G.CARD_H * k, nil, G.P_CENTERS[item.key],
             { bypass_discovery_center = true, bypass_discovery_ui = true, bypass_lock = true })
         card:start_materialize(nil, i > 1)
@@ -1739,7 +1535,7 @@ local function bounties_tab()
     for _, r in ipairs(rows) do nodes[#nodes + 1] = r end
     return { n = G.UIT.ROOT, config = { align = 'cm', colour = G.C.CLEAR, padding = 0.1 }, nodes = nodes }
 end
-BB.bounties_tab = bounties_tab   -- read by the rig tests
+BB.bounties_tab = bounties_tab
 
 local building_run_info = false
 local ref_run_info = G.UIDEF.run_info
@@ -1766,10 +1562,6 @@ function create_tabs(args)
     return ref_create_tabs(args)
 end
 
-----------------------------------------------------------------------
--- New run or Continue.
-----------------------------------------------------------------------
-local warned_v1 = false
 local ref_start_run = Game.start_run
 function Game:start_run(args)
     BB.wrap_use_card()
@@ -1781,67 +1573,11 @@ function Game:start_run(args)
     BB.deferred_shop = false
     local ret = ref_start_run(self, args)
     run_state()
-    --- v1: a run saved before this mod was installed has no rate for this card type,
-    --- and the shop sums every type's rate with no nil guard.
     G.GAME.bossbounty_rate = G.GAME.bossbounty_rate or 0
     BB.saved = (G.STATE == G.STATES.SHOP)
-    local v1 = SMODS.Mods and SMODS.Mods.BossRewards
-    if v1 and v1.can_load and v1.config and v1.config.enabled ~= false and not warned_v1 then
-        warned_v1 = true
-        log('WARNING: BossRewards is also enabled. Both open a pack at Cash Out; turn one off for this run.')
-    end
     log('Run ' .. ((args and args.savetext) and 'continued' or 'started') .. ': v' .. tostring(THIS_MOD.version)
-        .. ', queue ' .. #G.GAME.ntgbb.queue .. ', test_mode=' .. tostring(cfg.test_mode))
+        .. ', queue ' .. #G.GAME.ntgbb.queue)
     return ret
-end
-
-----------------------------------------------------------------------
--- TEST MODE (off by default). In a shop: Left Ctrl + G queues the chosen boss's
--- bounty; Left Ctrl + H makes the chosen boss the next Boss Blind. Ctrl+B is
--- BossRewards v1's, so it is not used.
-----------------------------------------------------------------------
-cfg.test_boss = cfg.test_boss or 'bl_manacle'
-
-local function test_list()
-    local t = {}
-    for _, center in ipairs(BB.order) do t[#t + 1] = BB.blind_of[center] end
-    return t
-end
-
-local function in_idle_shop()
-    return cfg.enabled and cfg.test_mode and G.STAGE == G.STAGES.RUN and G.STATE == G.STATES.SHOP
-        and not G.SETTINGS.paused and not BB.open and BB.shop_ready and G.shop
-        and not pack_open()
-end
-
-SMODS.Keybind {
-    key = 'test_grant', key_pressed = 'g', held_keys = { 'lctrl' }, event = 'pressed',
-    action = function(self)
-        if not in_idle_shop() then return end
-        BB.enqueue(cfg.test_boss, {}, true)
-        save_run()
-    end,
-}
-
-SMODS.Keybind {
-    key = 'test_force', key_pressed = 'h', held_keys = { 'lctrl' }, event = 'pressed',
-    action = function(self)
-        if not in_idle_shop() then return end
-        --- Read when the blind select is built, and saved (verify_A, 3).
-        G.GAME.round_resets.blind_choices.Boss = cfg.test_boss
-        log('Test: next boss forced to ' .. cfg.test_boss)
-        save_run()
-    end,
-}
-
-----------------------------------------------------------------------
--- Config tab.
-----------------------------------------------------------------------
-local function boss_name(k) return (G.P_BLINDS[k] and G.P_BLINDS[k].name) or k end
-
-G.FUNCS.ntgbb_test_boss = function(args)
-    local list = test_list()
-    cfg.test_boss = list[args.to_key] or cfg.test_boss
 end
 
 local function text_row(text, scale)
@@ -1850,24 +1586,12 @@ local function text_row(text, scale)
 end
 
 THIS_MOD.config_tab = function()
-    local list, names, cur = test_list(), {}, 1
-    for i, k in ipairs(list) do
-        names[i] = boss_name(k)
-        if k == cfg.test_boss then cur = i end
-    end
     return {
         n = G.UIT.ROOT, config = { align = 'cm', padding = 0.1, colour = G.C.CLEAR },
         nodes = {
             { n = G.UIT.R, config = { align = 'cm', padding = 0.05 }, nodes = {
                 create_toggle({ label = 'Enable Boss Bounties', ref_table = cfg, ref_value = 'enabled' }) } },
             text_row('Every Boss Blind pays its own bounty at Cash Out.'),
-            { n = G.UIT.R, config = { align = 'cm', padding = 0.05 }, nodes = {
-                create_toggle({ label = 'Test mode', ref_table = cfg, ref_value = 'test_mode' }) } },
-            text_row('In a shop: Left Ctrl + G gives this boss\'s bounty,'),
-            text_row('Left Ctrl + H makes it the next Boss Blind.'),
-            { n = G.UIT.R, config = { align = 'cm', padding = 0.05 }, nodes = {
-                create_option_cycle({ label = 'Test boss', options = names, current_option = cur,
-                    opt_callback = 'ntgbb_test_boss', w = 4.5, scale = 0.8, colour = BOSS_RED }) } },
         },
     }
 end
